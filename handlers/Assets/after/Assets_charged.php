@@ -23,7 +23,20 @@ function Assets_after_Assets_charged($params)
 	// check Assets/credits/bonus
 	$reason = Q::ifset($params, 'options', 'reason', null);
 	if ($reason == Assets::BOUGHT_CREDITS) {
-		Assets_Credits::awardBonus(null, $amount, $userId);
+		$bonus = Assets_Credits::awardBonus(null, $amount, $userId, array(
+			'chargeId' => $charge ? $charge->id : null
+		));
+		// Recorded on the charge so a full refund of this payment takes the
+		// bonus back too (ro#1256, owner's decision 2026-12-23).
+		if ($bonus > 0 and $charge) {
+			$chargeAttributes = Q::json_decode($charge->attributes, true);
+			if (!is_array($chargeAttributes)) {
+				$chargeAttributes = array();
+			}
+			$chargeAttributes['bonusCredits'] = $bonus;
+			$charge->attributes = Q::json_encode($chargeAttributes);
+			$charge->save();
+		}
 	}
 
 	$text = Q_Text::get('Assets/content', array('language' => Users::getLanguage($userId)));

@@ -703,8 +703,12 @@ abstract class Assets extends Base_Assets
 		// A partial share is rounded DOWN, so it never reaches the whole
 		// charge: only the refund that really returns everything takes the
 		// last credit, reports fullyReversed and cancels the booking.
+		// A full refund leaves the member where they were before buying, so
+		// it also takes back the bonus the purchase earned; a partial refund
+		// keeps the bonus (ro#1256, owner's decision 2026-12-23).
+		$bonusCredits = max(0, (int)Q::ifset(Q::json_decode($charge->attributes, true), 'bonusCredits', 0));
 		$targetCredits = $fully
-			? $chargeCredits
+			? $chargeCredits + $bonusCredits
 			: min($chargeCredits - 1, (int)floor($chargeCredits * $returnedCents / $chargedCents));
 		$targetCredits = max(0, $targetCredits);
 
@@ -712,7 +716,8 @@ abstract class Assets extends Base_Assets
 		$debited = Assets_Credits::reverseCharge($charge, $targetCredits, array_filter(array(
 			'cause' => $cause,
 			'refundId' => Q::ifset($options, 'refundId', null),
-			'payments' => $payments
+			'payments' => $payments,
+			'bonusCredits' => ($fully && $bonusCredits) ? $bonusCredits : null
 		)));
 		if (!$debited) {
 			return 0;

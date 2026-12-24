@@ -707,7 +707,8 @@ class Assets_Credits extends Base_Assets_Credits
 	 * @static
 	 * @param {Assets_Charge} $charge The charge whose payment was returned
 	 * @param {integer} $targetCredits How many of its credits should be taken
-	 *   back in total once this refund is applied (cumulative, not a delta)
+	 *   back in total once this refund is applied (cumulative, not a delta).
+	 *   At most the charge's credits plus the bonusCredits recorded on it.
 	 * @param {array} [$attributes] Recorded on the ledger row, e.g. refundId, cause
 	 * @return {integer} How many credits this call took back (0 if none were due)
 	 */
@@ -721,7 +722,10 @@ class Assets_Credits extends Base_Assets_Credits
 		if (!$chargeCredits) {
 			$chargeCredits = (int)Q::ifset(Q::json_decode($charge->attributes, true), 'credits', 0);
 		}
-		$targetCredits = max(0, min((int)$targetCredits, $chargeCredits));
+		// A full refund also takes back the bonus the purchase earned
+		// (ro#1256), so the most that can be taken back is both together.
+		$bonusCredits = max(0, (int)Q::ifset(Q::json_decode($charge->attributes, true), 'bonusCredits', 0));
+		$targetCredits = max(0, min((int)$targetCredits, $chargeCredits + $bonusCredits));
 
 		$stream = self::stream($communityId, $userId, $communityId);
 		$debited = 0;
@@ -1392,8 +1396,11 @@ class Assets_Credits extends Base_Assets_Credits
 	 * @param {string} $communityId The community issuing the credits, pass null for Users::currentCommunity()
 	 * @param {string|number} $amount Amount of credits to pay bonus from
 	 * @param {string} [$userId] User id to pay bonus. If empty - logged in user.
+	 * @param {array} [$attributes] Recorded on the BonusCredits ledger row,
+	 *   e.g. the chargeId of the purchase that earned it (ro#1256)
+	 * @return {integer} The bonus granted, 0 if none
 	 */
-	static function awardBonus ($communityId, $amount, $userId=null) {
+	static function awardBonus ($communityId, $amount, $userId=null, $attributes = array()) {
 		if (!$communityId) {
 			$communityId = Users::communityId();
 		}
@@ -1404,16 +1411,21 @@ class Assets_Credits extends Base_Assets_Credits
 		// thresholds in config should be in credits
 		$bonuses = Q_Config::get("Assets", "credits", "bonus", "bought", null);
 		if (!is_array($bonuses) || empty($bonuses)) {
-			return;
+			return 0;
 		}
 
 		krsort($bonuses, SORT_NUMERIC);
 		foreach ($bonuses as $key => $bonus) {
 			if ($amount >= $key) {
-				self::grant($communityId, $bonus, "BonusCredits", $userId);
-				return;
+				$bonus = (int)$bonus;
+				if ($bonus <= 0) {
+					return 0;
+				}
+				self::grant($communityId, $bonus, "BonusCredits", $userId, $attributes);
+				return $bonus;
 			}
 		}
+		return 0;
 	}
 
 	/**
